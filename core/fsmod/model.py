@@ -16,7 +16,8 @@ from . import weblink
 # players in several teams and the game's own entries (original_id); 4 = street kits with a list of pieces per part;
 # 5 = world_tour (players of the friendly match); 6 = boots (the user's and edited game boots) and Player.boots;
 # 7 = goalkeeper gloves (the user's and edited game gloves) and Player.glove; 8 = balls (the user's and edited game
-# balls) and the ball of each stadium (originals.stadium_balls); 9 = created_at / updated_at of every entry;
+# balls) and the ball of each stadium (originals.stadium_balls); 9 = created_at / updated_at of every entry (a game's
+# entry, original_id set, only has updated_at: the project never created it; one saved with created_at loses it on load);
 # 10 = a new player's empty birthdate means "no birth date" (before: the template's date, filled in on upgrade);
 # 11 = name, credits and credits_url of a real face (copied from the face pack's manifest.json); credits_url of
 # boots, gloves and balls; kit_credits / kit_credits_url of a team (one credit for its real kits); 12 = name and
@@ -53,9 +54,16 @@ class Entity(BaseModel):
 
 class Dated(Entity):
     """An entry of the project with the dates it was created and last changed (ISO 8601, UTC), set when the project
-    is saved (stamp_dates). Entries saved before contract 9 have none until they change."""
+    is saved (stamp_dates). Entries saved before contract 9 have none until they change. An entry that edits one of the
+    game's own (is_original) has no creation date: the project did not create it."""
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
+
+    @model_validator(mode='after')
+    def _no_creation_of_originals(self):
+        if self.created_at is not None and getattr(self, 'is_original', False):
+            self.created_at = None  # saved (or shared) before the rule: an original was never created by the project
+        return self
 
 
 class League(Dated):
@@ -655,21 +663,22 @@ def stamp_dates(previous, project, now):
     """Dates of the entries of `project` about to be saved over `previous` (the saved one), `now` an ISO 8601 text:
     an entry new to the project keeps the dates it brings (an imported one) or is created now (or when it was changed,
     if it brings only that date); one whose content changed is updated now (and keeps its creation date; entries
-    from before contract 9 have none)."""
+    from before contract 9 have none). An entry of the game's own (is_original) only gets updated_at: never created."""
     for kind in ENTRY_LISTS:
         before = {e.uid: e for e in getattr(previous, kind)}
         for entry in getattr(project, kind):
             old = before.get(entry.uid)
+            original = getattr(entry, 'is_original', False)  # a game's entry: changed, never created by the project
             if old is None:
                 # one that brings only the date it was changed (shared before it had a creation date) was created
                 # then at the latest: never created after it was changed
-                entry.created_at = entry.created_at or entry.updated_at or now
-                entry.updated_at = entry.updated_at or entry.created_at
+                entry.created_at = None if original else entry.created_at or entry.updated_at or now
+                entry.updated_at = entry.updated_at or entry.created_at or now
             elif entry.model_dump(mode='json', exclude=DATE_FIELDS) != old.model_dump(mode='json', exclude=DATE_FIELDS):
-                entry.created_at = entry.created_at or old.created_at
+                entry.created_at = None if original else entry.created_at or old.created_at
                 entry.updated_at = now
             else:
-                entry.created_at, entry.updated_at = old.created_at, old.updated_at
+                entry.created_at, entry.updated_at = None if original else old.created_at, old.updated_at
 
 
 def load(data):

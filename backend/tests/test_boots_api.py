@@ -244,6 +244,6 @@ def test_import_keeps_uid_and_the_edited_game_boot(lenient):
     assert boots_in[0]['uid'] == 'mine1' and boots_in[0]['original_id'] == 611
     assert len({b['uid'] for b in boots_in}) == 4 and all(b['uid'] != '../bad' for b in boots_in)
     assert 'original_id' not in boots_in[2]
-    # a boot that brings only the date it was changed is created then at the latest, never after it
+    # an edited game boot keeps the date it was changed and never gets a creation date (the project did not create it)
     saved = save(client, {'boots': [boots_in[0]]})['project']['boots'][0]
-    assert saved['created_at'] == saved['updated_at'] == '2026-11-01T10:00:00Z'
+    assert saved['updated_at'] == '2026-11-01T10:00:00Z' and saved.get('created_at') is None

@@ -87,6 +87,20 @@ def test_saving_stamps_created_and_updated(env, monkeypatch):
     assert changed['created_at'] == '2026-11-09T10:00:00Z' and changed['updated_at'] == '2026-11-10T10:00:00Z'
 
 
+def test_game_entries_are_never_created_by_the_project():
+    """An entry that edits one of the game's own (original_id) only gets the date it was changed, even one saved or
+    shared with a creation date before the rule."""
+    old = model.League(uid='l9', name='Liga', original_id=13, created_at='2026-01-01T00:00:00Z',
+                       updated_at='2026-02-01T00:00:00Z')
+    assert old.created_at is None and old.updated_at == '2026-02-01T00:00:00Z'
+    project = model.Project(leagues=[model.League(uid='l9', name='Liga', original_id=13)])
+    model.stamp_dates(model.Project(), project, '2026-11-09T10:00:00Z')
+    assert project.leagues[0].created_at is None and project.leagues[0].updated_at == '2026-11-09T10:00:00Z'
+    changed = model.Project(leagues=[model.League(uid='l9', name='Liga 2', original_id=13)])
+    model.stamp_dates(project, changed, '2026-11-10T10:00:00Z')
+    assert changed.leagues[0].created_at is None and changed.leagues[0].updated_at == '2026-11-10T10:00:00Z'
+
+
 def test_imported_entries_keep_their_dates(env, monkeypatch):
     client = env['client']
     monkeypatch.setattr('fsapi.main.now_iso', lambda: '2026-11-10T10:00:00Z')
