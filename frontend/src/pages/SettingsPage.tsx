@@ -65,7 +65,7 @@ function GameCard({ status }: { status: Status }) {
         <ul className="space-y-1 text-sm">
           <Line ok={game.tested} warn>
             {game.custom ? 'Street12-NX' : 'ReStreet'} {game.version ?? t('shell.unknownVersion')}
-            {!game.tested && ` — ${t('settings.untested', { tested: game.tested_versions })}`}
+            {!game.tested && !game.custom && ` — ${t('settings.untested', { tested: game.tested_versions })}`}
           </Line>
           <Line ok={originals.verified}>
             {originals.verified ? t('settings.originalsOk') : t('settings.originalsBad')}
