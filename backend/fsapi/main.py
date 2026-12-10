@@ -43,7 +43,8 @@ UID_PATTERN = r'^[A-Za-z0-9_-]+$'  # project uids: used as folder names
 NO_CACHE = {'Cache-Control': 'no-cache'}  # project images keep their name when replaced: always revalidate
 
 INSTALL_ERROR_TEXT = {
-    'game_dir_invalid': 'Configure a pasta do jogo (a que contém as pastas Game e Binaries).',
+    'game_dir_invalid': 'Configure a pasta do ReStreet ou selecione GameData do Street12-NX (ou a raiz do cartão SD).',
+    'switch_export_only': 'Para Street12-NX, exporte o ZIP e copie a pasta switch para a raiz do cartão SD.',
     'patch_missing': 'Gere o patch primeiro.',
     'game_running': 'Feche o jogo antes.',
     'save_dir_invalid': 'Configure a pasta do save (…\\fifastreet\\<perfil>\\4541097B).',
@@ -225,14 +226,16 @@ def create_app(state=None):
         """What the first-run screen needs: done when the originals are official, the game and save folders are set
         and the current notice was accepted. Cheap (only changed files are hashed again)."""
         cfg, originals = state.config, state.originals.state()
+        custom = game_setup.is_street12_nx_game(cfg.game_dir)
         reasons = [r for r, bad in (('originals', not originals['verified']),
                                     ('game_dir', not game_setup.is_game_root(cfg.game_dir)),
-                                    ('save_dir', not game_setup.is_save_dir(cfg.save_dir)),
+                                    ('save_dir', not custom and not game_setup.is_save_dir(cfg.save_dir)),
                                     ('terms', cfg.terms_version != game_setup.TERMS_VERSION)) if bad]
-        version = game_setup.restreet_version(cfg.game_dir) if cfg.game_dir else None
+        version = 'Street12-NX v0.91.0' if custom else (game_setup.restreet_version(cfg.game_dir) if cfg.game_dir else None)
         return {'required': bool(reasons), 'reasons': reasons, 'terms_version': game_setup.TERMS_VERSION,
                 'originals': originals,
                 'game': {'version': version, 'tested': version in game_setup.TESTED_VERSIONS,
+                         'custom': custom,
                          'tested_versions': list(game_setup.TESTED_VERSIONS), **installed_state(cfg.game_dir)}}
 
     @app.get('/api/startup')
@@ -286,26 +289,34 @@ def create_app(state=None):
             fail('terms_not_accepted', 'Aceite o aviso para continuar.')
         if not game_setup.is_game_root(req.game_dir):
             fail('game_dir_invalid', INSTALL_ERROR_TEXT['game_dir_invalid'])
-        if not game_setup.is_save_dir(req.save_dir):
+        checked = game_setup.check_game(req.game_dir)
+        if not checked.get('custom') and not game_setup.is_save_dir(req.save_dir):
             fail('save_dir_invalid', 'Pasta do save não encontrada: abra o jogo uma vez (ele cria a pasta) e indique '
                                      'a pasta 4541097B dentro de Documentos\\fifastreet\\<perfil>.')
         face_pack_dirs = [f for f in req.face_pack_dirs if f.strip()]
         for folder in face_pack_dirs:
             faces_call(state.faces.parts, folder)
-        checked = game_setup.check_game(req.game_dir)
         if not checked['accepted']:  # another mod (or a patch copied by hand): the app could not undo it
-            fail('game_files_not_official', 'Os arquivos do jogo não são os originais do ReStreet (o jogo já tem algum '
-                 'mod ou um patch copiado à mão?). Use uma instalação limpa do ReStreet.',
+            fail('game_files_not_official', 'Os arquivos não correspondem a uma base limpa compatível do ReStreet ou '
+                 'Street12-NX (o jogo pode já ter outro mod ou patch copiado à mão). Use uma cópia limpa e verifique '
+                 'novamente.',
                  files={k: v for k, v in checked['files'].items() if v != 'ok'})
         imported = []
-        if not state.originals.state()['verified']:
+        if checked.get('custom'):
+            # The clean ReStreet files are already in the app's private originals folder. Refresh the exact
+            # Street12 data1 pair even when those originals were previously verified as the PC version.
+            imported = state.originals.import_from(req.game_dir, force=game_setup.DATA1_FILES)
+            state.load_game(state.game.folder)
+        elif not state.originals.state()['verified']:
             if not checked['official']:
                 fail('game_files_not_official', 'O app ainda não tem os arquivos originais e este jogo está com o patch '
                      'do app: desinstale-o (ou use uma instalação limpa do ReStreet).')
             imported = state.originals.import_from(req.game_dir)
             state.load_game(state.game.folder)
         state.config = state.config.model_copy(update={
-            'game_dir': req.game_dir, 'save_dir': req.save_dir, 'face_pack_dirs': face_pack_dirs,
+            'game_dir': req.game_dir,
+            'save_dir': req.save_dir if game_setup.is_save_dir(req.save_dir) else None,
+            'face_pack_dirs': face_pack_dirs,
             'terms_version': req.terms_version, 'build_cores': req.build_cores,
             'build_memory_percent': req.build_memory_percent})
         settings.save_config(state.config, state.config_path)
@@ -1742,6 +1753,9 @@ def create_app(state=None):
     def install_patch():
         """Copies the patch into the game and deletes the save (the game makes a new one)."""
         cfg = state.config
+        if game_setup.is_street12_nx_game(cfg.game_dir):
+            raise HTTPException(409, {'code': 'switch_export_only',
+                                      'message': INSTALL_ERROR_TEXT['switch_export_only']})
         if not patch_status(state.store, state.patch_dir)['up_to_date']:
             raise HTTPException(409, {'code': 'patch_outdated', 'message': 'O patch está desatualizado; gere de novo antes de instalar.'})
         return tracked_game_action('install', install, state.patch_dir, cfg.game_dir, cfg.backups_dir,
@@ -1763,14 +1777,15 @@ def create_app(state=None):
 
     @app.post('/api/patch/export')
     def export():
-        """Zip of the patch's Game folder, saved where the user picks (Windows dialog); {'path': None} if cancelled."""
+        """Exports a game-root zip or the ready-to-copy Street12-NX SD-card layout."""
         if not patch_status(state.store, state.patch_dir)['up_to_date']:
             raise HTTPException(409, {'code': 'patch_outdated', 'message': 'O patch está desatualizado; gere de novo antes de exportar.'})
         path = save_file('patch-fifa-street.zip', title='Exportar patch')
         if not path:
             return {'path': None}
         try:
-            return export_patch(state.patch_dir, path)
+            target = 'street12-nx' if game_setup.is_street12_nx_game(state.config.game_dir) else 'game'
+            return export_patch(state.patch_dir, path, target=target)
         except InstallError as e:
             raise HTTPException(409, {'code': str(e), 'message': INSTALL_ERROR_TEXT.get(str(e), str(e))})
 

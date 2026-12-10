@@ -1,11 +1,10 @@
-"""The user's game folder: which ReStreet it is, whether its files are the official ones, importing them as the
+"""The user's game folder: which ReStreet it is, whether its files match a supported base, importing them as the
 app's originals, the save folder and deleting the save.
 
-The app builds every patch from its own copy of 12 game files (original_files/). They are only imported when
-they match OFFICIAL_FILES (size + SHA-1), so a game that already has a mod (or an earlier patch copied by hand)
-never becomes the base of a patch. A fingerprint (size + mtime) of each file kept next to them makes the check done
-on every start cheap: a file is hashed again only when its fingerprint changed (kept next to the config, never
-inside original_files/).
+The app builds every patch from its own copy of 12 game files (original_files/). Files must match the official
+ReStreet base, except for the exact Street12-NX v0.91.0 data1.big/.bh pair accepted as an experimental base. A
+fingerprint (size + mtime) of each file kept next to them makes the check done on every start cheap: a file is
+hashed again only when its fingerprint changed (kept next to the config, never inside original_files/).
 """
 import ctypes
 import hashlib
@@ -30,10 +29,24 @@ OFFICIAL_FILES = {
     'Game/data/ui/imgAssets/heads/2dheads.bh': (30296, 'cbd01cb10d6d881e7e85a1cf2ea59469f080baac'),
     'Game/data/ui/imgAssets/heads/2dheads.big': (11214872, '7623c487c680adb924d464a30b0f3903c648bf0d'),
 }
+# Street12-NX v0.91.0 uses a different data1 archive/index pair. Accept this exact pair as an
+# alternate build base; do not accept either file on its own or arbitrary edited game files.
+STREET12_DATA1_FILES = {
+    'Game/data1.bh': (384136, '820017b159149d77f1a13a450d4b75f03177c046'),
+    'Game/data1.big': (543160050, 'e30de1646a4d68e64ac6af7d30dfd678f9f7da39'),
+}
+DATA1_FILES = tuple(STREET12_DATA1_FILES)
+DATA1_VARIANTS = {
+    'restreet': {rel: OFFICIAL_FILES[rel] for rel in DATA1_FILES},
+    'street12-nx-v0.91.0': STREET12_DATA1_FILES,
+}
+_DATA1_VARIANT_CACHE = {}
+_DATA1_VARIANT_CACHE_LOCK = threading.Lock()
 # files a clean ReStreet does not have: a mod's database (what every patch adds, ours too)
 MOD_FILES = ('Game/data8.big', 'Game/data8.bh')
+LOCALE_PTBR = 'Game/data/loc/locale_ptbr.big'
 TESTED_VERSIONS = ('2.0.4', '2.0.8', '2.1.3', '2.1.4')  # ReStreet versions the app was validated with in game
-TERMS_VERSION = 1  # bump when the text of the first-run screen changes: everyone accepts it again
+TERMS_VERSION = 2  # new Street12-NX SD-card install/export instructions
 TITLE_ID = '4541097B'  # FIFA Street: the save is <Documents>/fifastreet/<profile>/4541097B
 SAVE_SUBDIRS = ('00000001', os.path.join('Headers', '00000001'))
 CHUNK = 1 << 24
@@ -51,6 +64,26 @@ def sha1_file(path):
     return h.hexdigest()
 
 
+def game_data_dir(game_dir):
+    """Find the archive directory in a ReStreet install or Street12-NX SD tree."""
+    if not game_dir:
+        return None
+    root = os.path.abspath(game_dir)
+    candidates = (os.path.join(root, 'Game'), os.path.join(root, 'GameData'),
+                 os.path.join(root, 'switch', 'street12-nx', 'GameData'),
+                 os.path.join(root, 'street12-nx', 'GameData'), root)
+    for candidate in candidates:
+        if os.path.isfile(os.path.join(candidate, 'data0.big')):
+            return candidate
+    return None
+
+
+def game_file_path(game_dir, relative):
+    """Map a required Game/<file> path to either supported source folder layout."""
+    data_dir = game_data_dir(game_dir)
+    return os.path.join(data_dir, *relative.split('/')[1:]) if data_dir and relative.startswith('Game/') else None
+
+
 def restreet_version(game_dir):
     """'2.0.8' from the ReStreet installer's online-patch.json ("PatchVersion": "2.0.8-online"); None if unknown."""
     try:
@@ -62,23 +95,70 @@ def restreet_version(game_dir):
 
 
 def is_game_root(game_dir):
-    """The ReStreet root: the folder that holds Game (with data0.big) and Binaries."""
-    return bool(game_dir) and os.path.isfile(os.path.join(game_dir, 'Game', 'data0.big'))
+    """A ReStreet root, direct GameData folder, or the Street12-NX SD root containing GameData."""
+    return game_data_dir(game_dir) is not None
 
 
 def check_files(folder):
-    """{rel: 'ok' | 'missing' | 'different'} of the official files under folder (size first, then SHA-1); check_game
-    also marks 'added' a mod's database (MOD_FILES)."""
+    """{rel: 'ok' | 'missing' | 'different'} for supported source files; check_game also marks 'added' a mod's
+    database (MOD_FILES). The alternate Street12 source is limited to its exact data1.big/.bh pair."""
+    out, _ = _check_files(folder)
+    return out
+
+
+def _data1_variant(folder):
+    """The exact supported data1.big/.bh pair in a ReStreet Game folder, or None."""
+    root = os.path.abspath(folder)
+    paths = [game_file_path(root, rel) for rel in DATA1_FILES]
+    if any(path is None for path in paths):
+        return None
+    try:
+        stamp = tuple((os.stat(path).st_size, os.stat(path).st_mtime_ns) for path in paths)
+    except OSError:
+        return None
+    with _DATA1_VARIANT_CACHE_LOCK:
+        cached = _DATA1_VARIANT_CACHE.get(root)
+        if cached and cached[0] == stamp:
+            return cached[1]
+    actual = {}
+    for rel, path in zip(DATA1_FILES, paths):
+        actual[rel] = (os.path.getsize(path), sha1_file(path))
+    for name, expected in DATA1_VARIANTS.items():
+        if actual == expected:
+            variant = name
+            break
+    else:
+        variant = None
+    with _DATA1_VARIANT_CACHE_LOCK:
+        _DATA1_VARIANT_CACHE[root] = (stamp, variant)
+    return variant
+
+
+def is_street12_nx_game(game_dir):
+    """Whether this game folder uses the exact supported Street12-NX v0.91.0 data1 pair."""
+    return is_game_root(game_dir) and _data1_variant(game_dir) == 'street12-nx-v0.91.0'
+
+
+def _check_files(folder):
+    """Return file statuses and the data1 source profile, hashing the large pair once."""
     out = {}
+    data1 = _data1_variant(folder)
     for rel, (size, sha1) in OFFICIAL_FILES.items():
-        path = os.path.join(folder, *rel.split('/'))
-        if not os.path.isfile(path):
+        path = game_file_path(folder, rel)
+        if not path or not os.path.isfile(path):
+            # The Switch SD build ships only locale.big. ReStreet adds a separate Portuguese archive.
+            # It can be synthesized from locale.big in the app's private originals; the Switch uses locale.big.
+            if rel == LOCALE_PTBR and data1 == 'street12-nx-v0.91.0':
+                out[rel] = 'ok'
+                continue
             out[rel] = 'missing'
+        elif rel in DATA1_FILES:
+            out[rel] = 'ok' if data1 else 'different'
         elif os.path.getsize(path) != size or sha1_file(path) != sha1:
             out[rel] = 'different'
         else:
             out[rel] = 'ok'
-    return out
+    return out, data1
 
 
 APP_MANIFEST = os.path.join('Game', '.fsmod_manifest.json')  # = patch_service.GAME_MANIFEST, written by installs
@@ -86,24 +166,31 @@ APP_MANIFEST = os.path.join('Game', '.fsmod_manifest.json')  # = patch_service.G
 
 def app_patch_installed(game_dir):
     """The game has a patch installed by this app (its manifest): the app knows every file it wrote and can undo it."""
-    return bool(game_dir) and os.path.isfile(os.path.join(game_dir, APP_MANIFEST))
+    data_dir = game_data_dir(game_dir)
+    return bool(data_dir) and os.path.isfile(os.path.join(data_dir, os.path.basename(APP_MANIFEST)))
 
 
 def check_game(game_dir):
     """What the first-run screen shows about a folder the user picked. `accepted`: the 12 files are the official
-    ones, or what differs is a patch of this app. A game with any other mod (or a patch copied by hand) is refused:
-    the app would not know what that mod added (data8, loose crests/kits...) and could never undo it."""
+    ones, its exact supported Street12 data1 variant, or what differs is a patch of this app. A game with any other
+    mod (or a patch copied by hand) is refused: the app would not know what that mod added (data8, loose crests/kits...)
+    and could never undo it."""
     if not is_game_root(game_dir):
         return {'valid': False, 'version': None, 'tested': False, 'files': {}, 'official': False,
-                'app_patch': False, 'accepted': False}
-    version = restreet_version(game_dir)
-    files = check_files(game_dir)
+                'custom': False, 'app_patch': False, 'accepted': False}
+    files, data1 = _check_files(game_dir)
     app_patch = app_patch_installed(game_dir)
     if not app_patch:  # a patch only adds files when it changes no text: data8 gives it away
-        files.update({rel: 'added' for rel in MOD_FILES if os.path.isfile(os.path.join(game_dir, *rel.split('/')))})
-    official = all(s == 'ok' for s in files.values())
+        data_dir = game_data_dir(game_dir)
+        files.update({rel: 'added' for rel in MOD_FILES
+                      if data_dir and os.path.isfile(os.path.join(data_dir, rel.split('/', 1)[1]))})
+    all_files_ok = all(s == 'ok' for s in files.values())
+    official = all_files_ok and data1 == 'restreet'
+    custom = all_files_ok and data1 == 'street12-nx-v0.91.0' and not app_patch
+    version = 'Street12-NX v0.91.0' if data1 == 'street12-nx-v0.91.0' else restreet_version(game_dir)
     return {'valid': True, 'version': version, 'tested': version in TESTED_VERSIONS, 'files': files,
-            'official': official, 'app_patch': app_patch, 'accepted': official or app_patch}
+            'official': official, 'custom': custom, 'app_patch': app_patch,
+            'accepted': official or custom or app_patch}
 
 
 class Originals:
@@ -129,11 +216,19 @@ class Originals:
             json.dump(prints, f, indent=2)
 
     def state(self):
-        """{'complete': all present, 'verified': all official, 'missing': [...], 'modified': [...]}. Cheap: only a
+        """{'complete': all present, 'verified': all supported, 'missing': [...], 'modified': [...]}. Cheap: only a
         file whose size/mtime changed since the last check is hashed again."""
         with self._lock:
             prints, changed = self._load(), False
             missing, modified = [], []
+            data1_profile = None
+            for rel in DATA1_FILES:
+                path = self._path(rel)
+                if os.path.isfile(path):
+                    st = os.stat(path)
+                    if prints.get(rel) != [st.st_size, st.st_mtime_ns]:
+                        data1_profile = _data1_variant(self.folder)
+                        break
             for rel, (size, sha1) in OFFICIAL_FILES.items():
                 path = self._path(rel)
                 if not os.path.isfile(path):
@@ -143,7 +238,16 @@ class Originals:
                 stamp = [st.st_size, st.st_mtime_ns]
                 if prints.get(rel) == stamp:
                     continue
-                if st.st_size == size and sha1_file(path) == sha1:
+                if rel in DATA1_FILES and data1_profile:
+                    prints[rel], changed = stamp, True
+                elif rel == LOCALE_PTBR and st.st_size == OFFICIAL_FILES['Game/data/loc/locale.big'][0] and \
+                        sha1_file(path) == OFFICIAL_FILES['Game/data/loc/locale.big'][1]:
+                    # Synthetic pt-BR source for a Switch base that has no separate localized archive.
+                    prints[rel], changed = stamp, True
+                elif rel in DATA1_FILES:
+                    prints.pop(rel, None)
+                    modified.append(rel)
+                elif st.st_size == size and sha1_file(path) == sha1:
                     prints[rel], changed = stamp, True
                 else:
                     prints.pop(rel, None)
@@ -153,25 +257,30 @@ class Originals:
             return {'complete': not missing, 'verified': not missing and not modified, 'missing': missing,
                     'modified': modified}
 
-    def import_from(self, game_dir):
-        """Copies the official files of game_dir (checked first) over the app's copy; files already official stay.
-        Each file goes to a temporary name and is renamed only when complete."""
+    def import_from(self, game_dir, force=()):
+        """Copies supported files of game_dir over the app's copy. `force` refreshes selected files even if the app
+        currently has another supported base. Each file is copied atomically."""
         found = check_files(game_dir)
         bad = sorted(rel for rel, s in found.items() if s != 'ok')
         if bad:
-            raise SetupError(f'files not official: {", ".join(bad)}')
+            raise SetupError(f'unsupported source files: {", ".join(bad)}')
         mine = self.state()
-        todo = set(mine['missing']) | set(mine['modified'])
+        todo = set(mine['missing']) | set(mine['modified']) | set(force)
         with self._lock:
             prints = self._load()
             for rel in OFFICIAL_FILES:
                 if rel not in todo:
                     continue
+                source = game_file_path(game_dir, rel)
+                if rel == LOCALE_PTBR and (not source or not os.path.isfile(source)):
+                    if _data1_variant(game_dir) != 'street12-nx-v0.91.0':
+                        raise SetupError(f'unsupported source file: {rel}')
+                    source = game_file_path(game_dir, 'Game/data/loc/locale.big')
                 dst = self._path(rel)
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 tmp = f'{dst}.{uuid.uuid4().hex}.tmp'
                 try:
-                    shutil.copyfile(os.path.join(game_dir, *rel.split('/')), tmp)
+                    shutil.copyfile(source, tmp)
                     os.replace(tmp, dst)
                 finally:
                     if os.path.exists(tmp):

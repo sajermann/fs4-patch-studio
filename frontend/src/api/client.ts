@@ -381,7 +381,7 @@ export const api = {
   uninstallPatch: () => request<UninstallResponse>('/api/patch/uninstall', { method: 'POST' }),
   installProgress: () => request<InstallProgress>('/api/patch/install/progress'),
   /** Opens the Windows "save as" dialog on this machine; path null when cancelled. */
-  exportPatch: () => request<{ path: string | null; files?: number }>('/api/patch/export', { method: 'POST' }),
+  exportPatch: () => request<{ path: string | null; files?: number; target?: 'game' | 'street12-nx' }>('/api/patch/export', { method: 'POST' }),
   deleteSave: () => request<{ removed: number }>('/api/save/delete', { method: 'POST' }),
 
   /** Plain-text support report: machine, settings, project, patch and the end of the log files. */

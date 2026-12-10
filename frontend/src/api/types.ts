@@ -558,6 +558,7 @@ export interface SetupState {
     version: string | null
     tested: boolean
     tested_versions: string[]
+    custom: boolean // exact Street12-NX v0.91.0 source detected
     installed: boolean // the app's patch is in the game
     changed: string[] // installed files changed outside the app
   }
@@ -580,8 +581,9 @@ export interface GameCheck {
   tested: boolean
   files: Record<string, 'ok' | 'missing' | 'different' | 'added'> // added: a mod's database (data8)
   official: boolean // the 12 files are the official ones
+  custom: boolean // official base with the exact Street12-NX v0.91.0 data1 pair
   app_patch: boolean // a patch installed by this app (it can undo it)
-  accepted: boolean // official, or what differs is the app's own patch
+  accepted: boolean // official, supported Street12 base, or what differs is the app's own patch
   originals: SetupState['originals']
   save_dir_guess: string | null
 }

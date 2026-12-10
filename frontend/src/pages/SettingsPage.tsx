@@ -64,7 +64,7 @@ function GameCard({ status }: { status: Status }) {
         </dl>
         <ul className="space-y-1 text-sm">
           <Line ok={game.tested} warn>
-            ReStreet {game.version ?? t('shell.unknownVersion')}
+            {game.custom ? 'Street12-NX' : 'ReStreet'} {game.version ?? t('shell.unknownVersion')}
             {!game.tested && ` — ${t('settings.untested', { tested: game.tested_versions })}`}
           </Line>
           <Line ok={originals.verified}>
@@ -256,7 +256,11 @@ export function SettingsPage() {
       <Card>
         <CardHeader>
           <CardTitle>{t('settings.patchTitle')}</CardTitle>
-          <CardDescription>{rich(t('settings.patchDescription', { folder: status.patch.folder }))}</CardDescription>
+          <CardDescription>
+            {rich(t(status.setup.game.custom ? 'settings.patchDescriptionStreet12' : 'settings.patchDescription', {
+              folder: status.patch.folder,
+            }))}
+          </CardDescription>
         </CardHeader>
         <CardContent className="text-sm text-muted-foreground">
           {status.patch.built ? t('settings.lastPatch', { date: status.patch.built_at }) : t('settings.noPatch')}

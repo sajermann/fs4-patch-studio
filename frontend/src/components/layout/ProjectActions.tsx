@@ -99,6 +99,7 @@ export function ProjectActions() {
   const [rebuildOpen, setRebuildOpen] = useState(false)
   const [uninstallOpen, setUninstallOpen] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [switchGuideOpen, setSwitchGuideOpen] = useState(false)
   const [deleteSaveOpen, setDeleteSaveOpen] = useState(false)
 
   const errors = issues.filter((i) => i.severity === 'error').length
@@ -216,7 +217,10 @@ export function ProjectActions() {
     setExporting(true)
     try {
       const r = await api.exportPatch()
-      if (r.path) toast.success(t('patch.exported'), { description: r.path, duration: 10000 })
+      if (r.path) {
+        toast.success(t('patch.exported'), { description: r.path, duration: 10000 })
+        if (r.target === 'street12-nx') setSwitchGuideOpen(true)
+      }
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : t('patch.exportFailed'))
     } finally {
@@ -267,35 +271,60 @@ export function ProjectActions() {
       <Tooltip>
         <TooltipTrigger asChild>
           <span>
-            <Button variant="outline" size="sm" onClick={() => setInstallOpen(true)} disabled={!canInstall}>
-              <Download /> {t('patch.install')}
-            </Button>
+            {status?.setup.game.custom ? (
+              <Button variant="outline" size="sm" onClick={() => void exportZip()} disabled={!canInstall || exporting}>
+                {exporting ? <Loader2 className="animate-spin" /> : <FileArchive />} {t('patch.exportSwitch')}
+              </Button>
+            ) : (
+              <Button variant="outline" size="sm" onClick={() => setInstallOpen(true)} disabled={!canInstall}>
+                <Download /> {t('patch.install')}
+              </Button>
+            )}
           </span>
         </TooltipTrigger>
-        <TooltipContent>{canInstall ? t('patch.installHint') : t('patch.buildBeforeInstall')}</TooltipContent>
+        <TooltipContent>{canInstall ? t(status?.setup.game.custom ? 'patch.exportSwitchHint' : 'patch.installHint') :
+          t(status?.setup.game.custom ? 'patch.exportSwitchBeforeBuild' : 'patch.buildBeforeInstall')}</TooltipContent>
       </Tooltip>
-      <DropdownMenu>
+      {!status?.setup.game.custom && <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="outline" size="icon-sm" aria-label={t('patch.moreActions')} disabled={installing || exporting}>
             {exporting ? <Loader2 className="animate-spin" /> : <ChevronDown />}
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-64">
-          <DropdownMenuItem disabled={!canInstall} onSelect={() => void exportZip()}>
+          {!status?.setup.game.custom && <DropdownMenuItem disabled={!canInstall} onSelect={() => void exportZip()}>
             <FileArchive /> {t('patch.exportZip')}
-          </DropdownMenuItem>
-          <DropdownMenuItem disabled={!installed} onSelect={() => setUninstallOpen(true)}>
+          </DropdownMenuItem>}
+          {!status?.setup.game.custom && <DropdownMenuItem disabled={!installed} onSelect={() => setUninstallOpen(true)}>
             <RotateCcw /> {t('patch.uninstallMenu')}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" disabled={!status?.config.save_dir} onSelect={() => setDeleteSaveOpen(true)}>
-            <Trash2 /> {t('save.deleteMenu')}
-          </DropdownMenuItem>
+          </DropdownMenuItem>}
+          {!status?.setup.game.custom && <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" disabled={!status?.config.save_dir} onSelect={() => setDeleteSaveOpen(true)}>
+              <Trash2 /> {t('save.deleteMenu')}
+            </DropdownMenuItem>
+          </>}
         </DropdownMenuContent>
-      </DropdownMenu>
+      </DropdownMenu>}
 
       <IssuesDialog open={issuesOpen} onOpenChange={setIssuesOpen} issues={issues} />
       <BuildProgressDialog open={building} />
+
+      <Dialog open={switchGuideOpen} onOpenChange={setSwitchGuideOpen}>
+        <DialogContent width="md">
+          <DialogHeader>
+            <DialogTitle>{t('patch.switchGuideTitle')}</DialogTitle>
+            <DialogDescription>{t('patch.switchGuideDescription')}</DialogDescription>
+          </DialogHeader>
+          <ol className="list-decimal space-y-2 pl-5 text-sm">
+            <li>{t('patch.switchGuideBackup')}</li>
+            <li>{t('patch.switchGuideExtract')}</li>
+            <li>{t('patch.switchGuideReplace')}</li>
+            <li>{t('patch.switchGuideSave')}</li>
+          </ol>
+          <p className="text-sm text-muted-foreground">{t('patch.switchGuideNote')}</p>
+        </DialogContent>
+      </Dialog>
 
       <AlertDialog open={discardOpen} onOpenChange={setDiscardOpen}>
         <AlertDialogContent>

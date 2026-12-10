@@ -12,7 +12,7 @@ import {
   Users,
   Volleyball,
 } from 'lucide-react'
-import { APP_NAME, APP_VERSION, AUTHOR_GITHUB, AUTHOR_NAME, DONATE_URL, REPO_URL } from '@/lib/about'
+import { APP_NAME, APP_VERSION, AUTHOR_GITHUB, AUTHOR_NAME, DONATE_URL, MODIFIER_GITHUB, MODIFIER_NAME, REPO_URL } from '@/lib/about'
 import { Button } from '@/components/ui/button'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useI18n, type MessageKey } from '@/i18n'
@@ -155,6 +155,12 @@ export function AppShell() {
                   <GithubMark />
                 </a>
               </Button>
+            </p>
+            <p>
+              {t('app.modifiedBy')}{' '}
+              <a href={MODIFIER_GITHUB} target="_blank" rel="noreferrer" className="underline-offset-2 hover:text-foreground hover:underline">
+                {MODIFIER_NAME}
+              </a>
             </p>
             <p>
               {t('app.version')} {APP_VERSION}

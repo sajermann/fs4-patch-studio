@@ -66,7 +66,11 @@ function GameCheckResult({ check, originalsOk }: { check: GameCheck; originalsOk
   const bad = Object.entries(check.files).filter(([, s]) => s !== 'ok')
   return (
     <div className="space-y-1 text-sm">
-      {check.tested ? (
+      {check.custom ? (
+        <p className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
+          <CheckCircle2 className="size-4" /> Street12-NX v0.91.0
+        </p>
+      ) : check.tested ? (
         <p className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
           <CheckCircle2 className="size-4" /> ReStreet {check.version}
         </p>
@@ -79,6 +83,10 @@ function GameCheckResult({ check, originalsOk }: { check: GameCheck; originalsOk
         <p className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
           <CheckCircle2 className="size-4" />
           {originalsOk ? t('setup.filesOk') : t('setup.filesOkWillCopy')}
+        </p>
+      ) : check.custom ? (
+        <p className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
+          <CheckCircle2 className="size-4" /> {t('setup.filesStreet12')}
         </p>
       ) : check.app_patch && originalsOk ? (
         <p className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
@@ -139,10 +147,10 @@ export function SetupPage({ status }: { status: Status }) {
     }
   }
 
-  // official files, or the app's own patch (only when the app already has the originals to undo it)
-  const gameOk = !!check?.valid && (check.official || (check.app_patch && originalsOk))
+  // official files, the pinned Street12 base, or the app's own patch (only when it has originals to undo it)
+  const gameOk = !!check?.valid && (check.official || check.custom || (check.app_patch && originalsOk))
   const buildErrors = buildResourcesErrors(useMachine(), build)
-  const canGo = gameOk && !!saveDir.trim() && accepted && !applying && !buildErrors.cores && !buildErrors.memory
+  const canGo = gameOk && (!!check?.custom || !!saveDir.trim()) && accepted && !applying && !buildErrors.cores && !buildErrors.memory
 
   const apply = async () => {
     setApplying(true)
@@ -193,11 +201,11 @@ export function SetupPage({ status }: { status: Status }) {
             </div>
             {check && <GameCheckResult check={check} originalsOk={originalsOk} />}
           </Step>
-          <Step n={2} title={t('settings.saveDir')}>
+          {!check?.custom && <Step n={2} title={t('settings.saveDir')}>
             <FolderInput value={saveDir} onChange={setSaveDir} placeholder={t('setup.saveDirPlaceholder')} />
             <p className="text-xs text-muted-foreground">{t('setup.saveDirHint')}</p>
-          </Step>
-          <Step n={3} title={t('settings.facePackDir')}>
+          </Step>}
+          <Step n={check?.custom ? 2 : 3} title={t('settings.facePackDir')}>
             <FacePackFolders value={facePackDirs} onChange={setFacePackDirs} />
             <p className="text-xs text-muted-foreground">{t('setup.facePackHint')}</p>
           </Step>
@@ -218,15 +226,15 @@ export function SetupPage({ status }: { status: Status }) {
         </CardHeader>
         <CardContent className="space-y-4 text-sm">
           <ul className="list-disc space-y-2 pl-5">
-            <li>{rich(t('setup.notice1'))}</li>
-            <li>{t('setup.notice2')}</li>
+            <li>{rich(t(check?.custom ? 'setup.notice1Switch' : 'setup.notice1'))}</li>
+            <li>{t(check?.custom ? 'setup.notice2Switch' : 'setup.notice2')}</li>
             <li>{rich(t('setup.notice3'))}</li>
             <li>{t('setup.notice4')}</li>
           </ul>
           <div className="flex items-start gap-2">
             <Checkbox id="accept" checked={accepted} onCheckedChange={(v) => setAccepted(v === true)} />
             <Label htmlFor="accept" className="leading-snug">
-              {t('setup.accept')}
+              {t(check?.custom ? 'setup.acceptSwitch' : 'setup.accept')}
             </Label>
           </div>
         </CardContent>
@@ -242,7 +250,8 @@ export function SetupPage({ status }: { status: Status }) {
             {t('common.cancel')}
           </Button>
         )}
-        <Button onClick={() => void apply()} disabled={!canGo} title={canGo ? undefined : t('setup.cannotGo')}>
+        <Button onClick={() => void apply()} disabled={!canGo} title={canGo ? undefined :
+          t(check?.custom ? 'setup.cannotGoSwitch' : 'setup.cannotGo')}>
           {applying && <Loader2 className="animate-spin" />} {t('setup.next')}
         </Button>
       </div>
